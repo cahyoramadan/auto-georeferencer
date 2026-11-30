@@ -1,4 +1,4 @@
-# Wilkerstat Autonomous Georeferencing Tool (v1.1.0)
+# Wilkerstat Autonomous Georeferencing Tool
 
 [![Release](https://img.shields.io/badge/Release-v1.1.0-brightgreen.svg)](#)
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue.svg)](#)
