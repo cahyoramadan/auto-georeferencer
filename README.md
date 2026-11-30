@@ -219,11 +219,3 @@ python main.py --input "peta.jpg" --scale 13962 --dpi 300
 | `--no-clean-aux` | | Jangan hapus file auxiliary | bersihkan |
 
 Alternatif: `python -m core.runner --help`.
-
----
-
-## 🧰 Tips QGIS
-- Tambahkan hanya file citra (`.jpg`/`.png`) lewat *Layer > Add Layer > Add Raster Layer*; worldfile dibaca otomatis. Jangan membuka `.jgw`/`.pgw` sebagai raster.
-- File `preview_*.png` tidak memiliki georeferensi; hanya untuk pemeriksaan visual.
-- Metadata "96 dpi" pada properti file scan dapat diabaikan; ukuran fisik tidak dipakai untuk menentukan skala.
-- Untuk lembar FAIL: *Layer > Georeferencer*, GCP ≥ 4 titik, transformasi Polynomial 1, EPSG:4326.
