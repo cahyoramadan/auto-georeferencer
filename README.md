@@ -16,58 +16,6 @@ Aplikasi Python modular untuk menghasilkan worldfile (`.jgw` / `.pgw` / `.tfw`) 
 
 ---
 
-## 📸 Contoh Hasil & Antarmuka
-
-### 1. Citra Verifikasi Visual Mandiri (`preview_*.png`, Mode B)
-Setiap peta scan yang diproses akan menghasilkan citra preview diagnostik komprehensif beresolusi tinggi:
-- **Base Map**: Peta scan yang telah ditegakkan (*North-Up*).
-- **Google Hybrid Basemap**: Penyelarasan citra satelit resolusi tinggi (Zoom 18) dengan transparansi 35%.
-- **Target Boundary**: Garis kontur poligon GeoJSON target (hijau tebal).
-- **Neighboring Boundary**: Poligon SLS tetangga (cyan).
-- **Inset Zoom 2.5x**: Jendela pembesaran detail tepi batas untuk memvalidasi ketepatan piksel secara langsung.
-- **Diagnostic Badge**: Status kepatuhan Quality Gate (*PASS / REVIEW / FAIL*), nilai Chamfer Error, estimasi deviasi fisik dalam meter, dan skor CAS (*Composite Alignment Score*).
-
-<p align="center">
-  <img src="docs/images/sample_verification_preview.jpg" alt="Sample Verification Preview" width="850">
-</p>
-
----
-
-### 2. Live Dynamic CLI Terminal Dashboard (Mode B)
-Proses eksekusi batch menampilkan dashboard terminal interaktif bertenaga `rich` yang memperbarui progres per peta dan tabel rekapitulasi secara *real-time*:
-
-```text
-  Memproses Dataset Peta... ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100% 0:00:10
-┌───────────────────────────── Status Peta Aktif ─────────────────────────────┐
-│ Peta Aktif: [1/1] 6474020001000100_1_georeferenced.png (RT 01)              │
-│ Tahapan   : [1. Arah Utara ✓] [2. Satelit Hybrid ✓] [3. Garis Batas SLS ✓] [4. Simpan Worldfile ✓]
-│ Detail    : ▶ Seluruh pemrosesan peta selesai 100%!                         │
-└─────────────────────────────────────────────────────────────────────────────┘
-
-                 Rekapitulasi Optimasi Georeferensi Wilkerstat                 
-┌──────┬────────────────────────┬──────────┬─────────┬───────────┬──────────────┬───────────────┬───────────┬────────┐
-│  No  │ File Peta              │ Nama SLS │ Rotasi  │ Skala 1:N │ Chamfer (px) │ Err Fisik (m) │  Skor CAS │ Status │
-├──────┼────────────────────────┼──────────┼─────────┼───────────┼──────────────┼───────────────┼───────────┼────────┤
-│  1   │ 6474020001000100_1_... │ RT 01    │   0 deg │   1:1613  │      0.00 px │        0.00 m │      1.00 │  PASS  │
-└──────┴────────────────────────┴──────────┴─────────┴───────────┴──────────────┴───────────────┴───────────┴────────┘
-```
-
----
-
-### 3. File Keluaran Standar GIS (`.jgw` / `.pgw`)
-Menghasilkan worldfile standar ESRI/QGIS 6-baris dengan koordinat geografis WGS84 (EPSG:4326) berpresisi 14 digit desimal:
-
-```text
-0.00000412351234
-0.00000000000000
-0.00000000000000
--0.00000412351234
-117.48912345678901
-0.13456789012345
-```
-
----
-
 ## 🆕 Mode A — Georeferensi Lembar Parsial (`register_partial.py`)
 
 ### Masalah yang diselesaikan
@@ -139,8 +87,6 @@ Georeferensi manual sendiri hanya akurat ±1–4% pada skala, sehingga selisih p
 - Waktu proses ± 40–55 detik per lembar per proses (lebih cepat dengan paralel).
 - Konstanta meter/derajat memakai nilai khatulistiwa (cukup untuk lintang ≈ 0,1°).
 
----
-
 ## 🌟 Fitur Mode B (`main.py`)
 
 1. **Closed-Loop Multi-Candidate Optimizer**: mengevaluasi rotasi ortogonal (0°, 90°, 180°, 270°), skala standar kartografis dan translasi spasial dengan *Hierarchical 2D Distance Transform Convolution*.
@@ -200,6 +146,60 @@ python main.py --input assets/ --geojson "D:/data/batas_sls_2025.geojson"
 # Skala cetak diketahui dan benar (mengunci pencarian skala)
 python main.py --input "peta.jpg" --scale 13962 --dpi 300
 ```
+
+---
+
+## 📸 Contoh Hasil & Antarmuka
+
+### 1. Citra Verifikasi Visual Mandiri (`preview_*.png`, Mode B)
+Setiap peta scan yang diproses akan menghasilkan citra preview diagnostik komprehensif beresolusi tinggi:
+- **Base Map**: Peta scan yang telah ditegakkan (*North-Up*).
+- **Google Hybrid Basemap**: Penyelarasan citra satelit resolusi tinggi (Zoom 18) dengan transparansi 35%.
+- **Target Boundary**: Garis kontur poligon GeoJSON target (hijau tebal).
+- **Neighboring Boundary**: Poligon SLS tetangga (cyan).
+- **Inset Zoom 2.5x**: Jendela pembesaran detail tepi batas untuk memvalidasi ketepatan piksel secara langsung.
+- **Diagnostic Badge**: Status kepatuhan Quality Gate (*PASS / REVIEW / FAIL*), nilai Chamfer Error, estimasi deviasi fisik dalam meter, dan skor CAS (*Composite Alignment Score*).
+
+<p align="center">
+  <img src="docs/images/sample_verification_preview.jpg" alt="Sample Verification Preview" width="850">
+</p>
+
+---
+
+### 2. Live Dynamic CLI Terminal Dashboard (Mode B)
+Proses eksekusi batch menampilkan dashboard terminal interaktif bertenaga `rich` yang memperbarui progres per peta dan tabel rekapitulasi secara *real-time*:
+
+```text
+  Memproses Dataset Peta... ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100% 0:00:10
+┌───────────────────────────── Status Peta Aktif ─────────────────────────────┐
+│ Peta Aktif: [1/1] 6474020001000100_1_georeferenced.png (RT 01)              │
+│ Tahapan   : [1. Arah Utara ✓] [2. Satelit Hybrid ✓] [3. Garis Batas SLS ✓] [4. Simpan Worldfile ✓]
+│ Detail    : ▶ Seluruh pemrosesan peta selesai 100%!                         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+                 Rekapitulasi Optimasi Georeferensi Wilkerstat                 
+┌──────┬────────────────────────┬──────────┬─────────┬───────────┬──────────────┬───────────────┬───────────┬────────┐
+│  No  │ File Peta              │ Nama SLS │ Rotasi  │ Skala 1:N │ Chamfer (px) │ Err Fisik (m) │  Skor CAS │ Status │
+├──────┼────────────────────────┼──────────┼─────────┼───────────┼──────────────┼───────────────┼───────────┼────────┤
+│  1   │ 6474020001000100_1_... │ RT 01    │   0 deg │   1:1613  │      0.00 px │        0.00 m │      1.00 │  PASS  │
+└──────┴────────────────────────┴──────────┴─────────┴───────────┴──────────────┴───────────────┴───────────┴────────┘
+```
+
+---
+
+### 3. File Keluaran Standar GIS (`.jgw` / `.pgw`)
+Menghasilkan worldfile standar ESRI/QGIS 6-baris dengan koordinat geografis WGS84 (EPSG:4326) berpresisi 14 digit desimal:
+
+```text
+0.00000412351234
+0.00000000000000
+0.00000000000000
+-0.00000412351234
+117.48912345678901
+0.13456789012345
+```
+---
+
 
 ### Opsi `main.py`
 
