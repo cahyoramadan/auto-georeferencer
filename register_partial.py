@@ -30,7 +30,7 @@ def _load(name):
 
 
 _pr, _wf = _load("partial_register"), _load("worldfile")
-register_sheet, classify, render_preview = _pr.register_sheet, _pr.classify, _pr.render_preview
+register_sheet_auto, classify, render_preview = _pr.register_sheet_auto, _pr.classify, _pr.render_preview
 get_worldfile_extension, write_worldfile = _wf.get_worldfile_extension, _wf.write_worldfile
 
 EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
@@ -38,11 +38,12 @@ PRJ = ('GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,2
        'PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]')
 
 
-def load_rings(path, idsubsls):
+def load_rings(path, idsubsls, prefix=False):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     rings = []
     for ft in data.get("features", []):
-        if str(ft.get("properties", {}).get("idsubsls", "")).strip() != idsubsls:
+        fid = str(ft.get("properties", {}).get("idsubsls", "")).strip()
+        if not (fid.startswith(idsubsls) if prefix else fid == idsubsls):
             continue
         g = ft["geometry"]
         polys = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"] if g["type"] == "MultiPolygon" else []
@@ -54,7 +55,7 @@ def load_rings(path, idsubsls):
 
 def process_one(task):
     """Proses satu lembar; mengembalikan baris CSV. Aman dipanggil dari proses paralel."""
-    f, out, geojson, gmin, gmax, steps, quiet = task
+    f, out, geojson, gmin, gmax, steps, quiet, hint = task
     cv2.setNumThreads(1 if quiet else 0)
     sid = f.stem.split("_")[0]
     t0 = time.time()
@@ -65,8 +66,12 @@ def process_one(task):
     if img is None:
         return [f.name, "FAIL", "citra tidak terbaca", "", "", ""]
     prog = None if quiet else (lambda m: print(f"\r   {m}      ", end="", flush=True))
-    res = register_sheet(img, rings, gmin, gmax, steps=steps, progress=prog)
+    ctx = load_rings(geojson, sid[:10], prefix=True) if len(sid) >= 10 else None
+    res = register_sheet_auto(img, rings, ctx, gsd_min=gmin, gsd_max=gmax, steps=steps, progress=prog,
+                         center_lonlat=hint[0] if hint else None, radius_m=hint[1] if hint else 1500.0)
     status, note = classify(res)
+    if res.get("ok") and res.get("mode") == "kelurahan":
+        note = (note + "; " if note else "") + "memakai batas RT tetangga sekelurahan"
     label = f"{f.name} | {status}"
     ok = res.get("ok")
     if ok:
@@ -93,6 +98,8 @@ def main():
     ap.add_argument("--gsd-max", type=float, default=0.9, help="m/piksel maksimum (default 0.9)")
     ap.add_argument("--steps", type=int, default=60, help="jumlah langkah skala kasar (default 60; 90 = lebih teliti)")
     ap.add_argument("--workers", "-w", type=int, default=0, help="jumlah proses paralel (0 = otomatis, 1 = berurutan)")
+    ap.add_argument("--center", default=None, help="perkiraan lokasi PUSAT lembar 'lat,lon' (klik di QGIS), mis. 0.0975,117.4235; membatasi pencarian")
+    ap.add_argument("--radius", type=float, default=1500.0, help="radius pencarian di sekitar --center dalam meter (default 1500)")
     ap.add_argument("--skip-existing", action="store_true", help="lewati lembar yang worldfile-nya sudah ada di output")
     a = ap.parse_args()
 
@@ -111,7 +118,11 @@ def main():
     import os
     w = a.workers or max(1, min((os.cpu_count() or 2) - 1, 6))
     w = min(w, len(files)) if files else 1
-    tasks = [(f, a.output, a.geojson, a.gsd_min, a.gsd_max, a.steps, w > 1) for f in files]
+    hint = None
+    if a.center:
+        la, lo = [float(v) for v in a.center.replace(";", ",").split(",")]
+        hint = ((lo, la), a.radius)
+    tasks = [(f, a.output, a.geojson, a.gsd_min, a.gsd_max, a.steps, w > 1, hint) for f in files]
     print(f"Memproses {len(files)} lembar dengan {w} proses paralel...", flush=True)
     rows = []
     if w > 1:
