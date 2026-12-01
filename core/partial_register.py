@@ -60,13 +60,13 @@ def rings_from_geometry(geom) -> List[np.ndarray]:
 
 
 # ------------------------------------------------------------------ sisi scan
-def extract_red_line(img_bgr: np.ndarray, box) -> np.ndarray:
+def extract_red_line(img_bgr: np.ndarray, box, s_min: int = 110, rb_min: int = 45, rg_min: int = 55, join_dashes: bool = False) -> np.ndarray:
     """Masker garis merah batas wilayah di dalam viewport (hasil dipotong ke viewport)."""
     bx, by, bw, bh = box
     hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
     b, g, r = [c.astype(np.int16) for c in cv2.split(img_bgr)]
     H, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
-    red = (((H < 12) | (H > 165)) & (S > 110) & (V > 90) & (r - b > 45) & (r - g > 55))
+    red = (((H < 12) | (H > 165)) & (S > s_min) & (V > 90) & (r - b > rb_min) & (r - g > rg_min))
 
     m = np.zeros(red.shape, np.uint8)
     y1, y2, x1, x2 = by + 10, by + bh - 10, bx + 10, bx + bw - 10
@@ -74,13 +74,15 @@ def extract_red_line(img_bgr: np.ndarray, box) -> np.ndarray:
 
     # buang gumpalan (atap merah, tulisan tangan): simpan komponen yang memanjang
     q = 0.25
-    ms = (cv2.resize(m, (0, 0), fx=q, fy=q, interpolation=cv2.INTER_AREA) > 60).astype(np.uint8)
+    ms = (cv2.resize(m, (0, 0), fx=q, fy=q, interpolation=cv2.INTER_AREA) > (15 if join_dashes else 60)).astype(np.uint8)
+    if join_dashes:  # sambungkan garis putus-putus (batas SLS) sebelum disaring panjangnya
+        ms = cv2.dilate(ms, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     n, lab, st, _ = cv2.connectedComponentsWithStats(ms, connectivity=8)
     diag_vp = np.hypot(bw, bh) * q
     keep = np.zeros(n, bool)
     for i in range(1, n):
         _x, _y, w, h, area = st[i]
-        if np.hypot(w, h) >= 0.08 * diag_vp and area <= 0.45 * np.hypot(w, h) * 12:
+        if np.hypot(w, h) >= 0.08 * diag_vp and area <= 0.45 * np.hypot(w, h) * (40 if join_dashes else 12):
             keep[i] = True
     full = cv2.resize(keep[lab].astype(np.uint8) * 255, (m.shape[1], m.shape[0]), interpolation=cv2.INTER_NEAREST)
     return cv2.bitwise_and(m, full)[by:by + bh, bx:bx + bw]
@@ -139,6 +141,9 @@ def register_sheet(
     steps: int = 90,
     margin_m: float = 3000.0,
     n_refine: int = 3,
+    center_lonlat=None,
+    radius_m: float = 1500.0,
+    dash_join: bool = True,
     progress: Optional[Callable[[str], None]] = None,
 ) -> Dict:
     """
@@ -151,8 +156,14 @@ def register_sheet(
     bx, by, bw, bh = box
     mask = extract_red_line(img_bgr, box)
     line_px = int((mask > 0).sum())
+    min_px = 3000 * (img_bgr.shape[0] * img_bgr.shape[1]) / (4960.0 * 3507.0)
+    # Garis putus-putus (batas SLS) / pucat: coba ekstraksi longgar + penyambung putus; pakai bila jauh lebih banyak garis
+    mask_b = extract_red_line(img_bgr, box, s_min=70, rb_min=30, rg_min=35, join_dashes=True)
+    px_b = int((mask_b > 0).sum())
+    if dash_join and px_b > 1.5 * line_px:
+        mask, line_px = mask_b, px_b
     out: Dict = dict(box=box, line_pixels=line_px)
-    if line_px < 3000:
+    if line_px < min_px:
         out.update(ok=False, reason="garis merah batas tidak terdeteksi di dalam bingkai")
         return out
 
@@ -169,6 +180,11 @@ def register_sheet(
     pb = _raster_rings(rm, xmin, ymin, xmax, ymax, cs)
     pdt = _dt_cap(pb, cap_m / cs)
     ys, xs = np.mgrid[0:pb.shape[0], 0:pb.shape[1]]
+    allowed = None
+    if center_lonlat is not None:  # petunjuk lokasi dari pengguna: batasi pusat lembar ke dalam lingkaran
+        hx = (center_lonlat[0] - ref[0]) * M_LON
+        hy = (ref[1] - center_lonlat[1]) * M_LAT
+        allowed = (xmin + xs * cs - hx) ** 2 + (ymin + ys * cs - hy) ** 2 <= radius_m ** 2
     cands = []
     grid = np.geomspace(gsd_min, gsd_max, steps)
     for i, g in enumerate(grid):
@@ -177,13 +193,17 @@ def register_sheet(
         sm = _score_map(pb, pdt, k, cs, cap_m)
         if sm is None:
             continue
+        if allowed is not None:
+            sm = np.where(allowed, sm, 1e9).astype(np.float32)
+            if sm.min() >= 1e9:
+                continue
         iy, ix = np.unravel_index(np.argmin(sm), sm.shape)
         kh, kw = k.shape
         x0 = xmin + (ix - kw / 2.0 + 0.5) * cs
         y0 = ymin + (iy - kh / 2.0 + 0.5) * cs
         b = float(sm[iy, ix])
         far = (np.hypot(xs - ix, ys - iy) * cs) > max(200.0, 0.25 * bw * g)
-        sec = float(sm[far].min()) if far.any() else cap_m
+        sec = min(float(sm[far].min()), cap_m) if far.any() else cap_m
         cands.append((sec / max(b, 0.5), g, x0, y0, b))
     if not cands:
         out.update(ok=False, reason="tidak ada kandidat skala")
@@ -225,6 +245,28 @@ def register_sheet(
         edge_scale=bool(g < gsd_min * 1.04 or g > gsd_max / 1.04),
     )
     return out
+
+
+def register_sheet_auto(img_bgr, target_rings, context_rings=None, **kw) -> Dict:
+    """
+    Bertahap: (1) cocokkan ke poligon target dengan ekstraksi garis ketat; bila PASS selesai.
+    (2) Bila belum PASS dan ada konteks (semua SLS sekelurahan): ulangi dengan batas tetangga ikut
+        dihitung + penyambung garis putus-putus; ambil hasil dengan status/skor lebih baik.
+    Hasil memuat kunci 'mode' ('target' atau 'kelurahan').
+    """
+    rank = {"PASS": 0, "REVIEW": 1, "FAIL": 2}
+    r1 = register_sheet(img_bgr, target_rings, dash_join=False, **kw)
+    r1["mode"] = "target"
+    s1 = classify(r1)[0]
+    if s1 == "PASS" or not context_rings:
+        return r1
+    r2 = register_sheet(img_bgr, context_rings, dash_join=True, **kw)
+    r2["mode"] = "kelurahan"
+    s2 = classify(r2)[0]
+    if rank[s2] < rank[s1] or (rank[s2] == rank[s1] and r2.get("ok") and
+                               (not r1.get("ok") or r2["score_m"] < r1["score_m"])):
+        return r2
+    return r1
 
 
 def classify(res: Dict) -> (str, str):
