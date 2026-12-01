@@ -1,183 +1,305 @@
 # Wilkerstat Autonomous Georeferencing Tool
 
-[![Release](https://img.shields.io/badge/Release-v1.1.0-brightgreen.svg)](#)
+[![Release](https://img.shields.io/badge/Release-v1.2.0-brightgreen.svg)](#)
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue.svg)](#)
-[![Format](https://img.shields.io/badge/GIS-ESRI%20Worldfile%20(.jgw)-orange.svg)](#)
+[![Format](https://img.shields.io/badge/GIS-Worldfile%20(.jgw%2F.pgw%2F.tfw)-orange.svg)](#)
 [![License](https://img.shields.io/badge/License-GPL%20v3-lightgrey.svg)](#)
 
-Aplikasi Python modular untuk menghasilkan worldfile (`.jgw` / `.pgw` / `.tfw`) secara otomatis dari peta scan Wilkerstat BPS. Terdapat **dua mode**:
-
-| Mode | Perintah | Cocok untuk |
-| :--- | :--- | :--- |
-| **A. Lembar parsial / zoom-in** (baru) | `register_partial.py` | Peta multi-lembar (`_1`, `_2`, ...) yang hanya menampilkan sebagian wilayah RT dengan garis batas merah, skala cetak tidak bisa dipercaya |
-| **B. Lembar utuh** (asli) | `main.py` | Peta yang menampilkan seluruh poligon SLS di dalam bingkai dengan skala cetak yang benar |
-
-> 📖 **Dokumentasi Teori & Matematika**: Penjelasan komprehensif mengenai formulasi transformasi affine, distance transform 2D, formula Slippy Map geodetik, hingga segmentasi warna diferensial dapat dibaca pada [**docs/TEORI.md**](docs/TEORI.md).
+Alat Python untuk **memberi koordinat otomatis (georeferensi) pada peta scan Wilkerstat BPS**. Hasilnya berupa *worldfile* (`.jgw` / `.pgw` / `.tfw`) yang langsung terbaca QGIS/ArcGIS: peta scan tinggal di-drag ke QGIS dan sudah berada di lokasi yang benar, tanpa titik kontrol manual.
 
 ---
 
-## 🆕 Mode A — Georeferensi Lembar Parsial (`register_partial.py`)
+## Daftar Isi
+1. [Pilih metode yang mana?](#1-pilih-metode-yang-mana)
+2. [Persiapan (sekali saja)](#2-persiapan-sekali-saja)
+3. [Metode 1 — Peta parsial / zoom-in (`register_partial.py`)](#3-metode-1--peta-parsial--zoom-in-register_partialpy)
+4. [Metode 2 — Peta utuh (`main.py`)](#4-metode-2--peta-utuh-mainpy)
+5. [Membaca hasil dan status](#5-membaca-hasil-dan-status)
+6. [Memakai hasil di QGIS](#6-memakai-hasil-di-qgis)
+7. [Masalah umum](#7-masalah-umum)
+8. [Batasan](#8-batasan)
+9. [Struktur proyek](#9-struktur-proyek)
 
-### Masalah yang diselesaikan
-Pada peta hasil atlas multi-lembar (mis. `6474010001000100_1` … `_6`), tiap lembar adalah potongan zoom-in dengan latar satelit. Teks skala cetak, skala batang, dan label koordinat tepi **sama di semua lembar** sehingga bukan nilai sebenarnya per lembar, dan poligon RT tidak muat utuh di satu lembar. Mode B gagal pada kasus ini (skala terkunci pada nilai salah, atau poligon tidak utuh).
+---
 
-### Cara kerja
-1. Mendeteksi bingkai peta (*neatline*) dan mengekstrak **garis merah batas wilayah** (bagian poligon RT yang masuk lembar).
-2. Mencari skala bebas pada rentang 0,06–0,9 m/piksel (tidak memakai teks skala cetak) dengan pencocokan *chamfer* bertingkat (kasar 5 m → halus 1,5 m).
-3. Skor simetris: garis scan → poligon dan poligon (hanya bagian di dalam jendela) → garis scan, sehingga poligon tidak perlu utuh.
-4. Skala diurutkan dengan **rasio keunikan** (skor terbaik kedua di lokasi lain ÷ skor terbaik), bukan skor mentah, agar garis pendek/lurus tidak "cocok" di mana-mana.
-5. Menulis worldfile, `.prj` (WGS84), salinan citra, preview, dan CSV ringkasan. File asli tidak diubah/dihapus.
+## 1. Pilih metode yang mana?
 
-### Penggunaan
-Nama file harus diawali ID SLS 16 digit sebelum `_`, mis. `6474010001000100_3.jpg`.
+Ada **dua metode**. Pilih berdasarkan jenis peta Anda.
 
-```powershell
-# Satu file
-python register_partial.py --input "assets\peta\010001 - Bontang Lestari\6474010001000100_3.jpg" --output output\
+| | **Metode 1: Parsial / zoom-in** | **Metode 2: Peta utuh** |
+|---|---|---|
+| Perintah | `python register_partial.py` | `python main.py` |
+| Cocok untuk | Peta berlembar banyak (`_1`, `_2`, `_3` ...) yang tiap lembarnya hanya **sebagian** wilayah RT, dengan latar satelit dan garis batas merah | Peta **satu lembar** yang memuat **seluruh** batas SLS di dalam bingkai |
+| Contoh | `6474010001000100_3.jpg`, `6474010002000100_1.jpg` | Peta satu lembar per SLS |
+| Dari mana skala didapat | **Dicari sendiri** dari kecocokan garis (rentang 0,06–0,9 m/piksel). Tulisan skala di kertas **tidak dipercaya** | Dari tulisan skala cetak standar (1:500–1:10.000), lalu dioptimalkan |
+| Yang dicocokkan | Garis merah di scan ↔ batas SLS di GeoJSON. Poligon **tidak harus utuh** | Seluruh poligon SLS ↔ bingkai peta, plus citra satelit Google Hybrid |
+| Rotasi | Dianggap sudah **menghadap utara** | Mendeteksi dan memutar otomatis (0°, 90°, 180°, 270°) |
+| Perlu internet | Tidak | Ya (mengunduh tile satelit) |
+| Kecepatan | ± 40–140 dtk per lembar, bisa paralel | Bergantung pada kecepatan unduhan tile satelit |
+| Hasil kalau salah jenis | – | Pada lembar parsial: skala/posisi **meleset jauh** |
 
-# Beberapa file / folder sekaligus
-python register_partial.py --input "folderA" "folderB\6474010001000200_6.jpg" --output output\
+**Cara cepat memilih:**
 
-# Satu folder penuh, paralel, lewati yang sudah selesai
-python register_partial.py --input "assets\peta\010001 - Bontang Lestari" --output output\ --skip-existing
-
-# Hanya lembar yang namanya memuat teks tertentu
-python register_partial.py --input "assets\peta\010001 - Bontang Lestari" --only 6474010001000200_6 6474010001000200_7 --output output\
+```
+Apakah satu lembar peta memuat SELURUH batas SLS-nya?
+ ├─ Ya  → Metode 2 (main.py)
+ └─ Tidak (lembarnya potongan zoom-in, bernomor _1, _2, ...) → Metode 1 (register_partial.py)
 ```
 
-| Opsi | Alias | Deskripsi | Default |
+> Pada peta Bontang Lestari dan Satimpo yang sudah diuji, semuanya adalah lembar parsial, jadi **pakai Metode 1**.
+
+### Kenapa Metode 2 gagal pada lembar parsial?
+- Ia mengira poligon SLS tampil utuh di dalam bingkai. Pada lembar zoom-in hanya sebagian garis yang terlihat.
+- Pada sebagian peta atlas, teks skala, skala batang, dan label koordinat tepi bisa **sama di semua lembar** (nilai templat), sehingga tidak bisa dijadikan acuan skala.
+
+---
+
+## 2. Persiapan (sekali saja)
+
+1. Pasang Python 3.9+ (centang *Add Python to PATH* saat instal).
+2. Buka PowerShell di folder proyek, lalu buat dan aktifkan lingkungan virtual:
+   ```powershell
+   python -m venv venv
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+   .\venv\Scripts\Activate.ps1
+   ```
+3. Pasang pustaka yang dipakai:
+   ```powershell
+   pip install numpy opencv-python geopandas shapely rich
+   ```
+4. Pastikan file batas SLS ada di `assets\batas-peta\Final_SLS_202516474.geojson` (atau tunjuk file lain dengan `--geojson`).
+
+Setiap membuka PowerShell baru, aktifkan lagi venv (langkah 2, baris `Activate.ps1`). Tanda `(venv)` di awal baris berarti sudah aktif.
+
+> Jika path mengandung spasi (misalnya `D:\BPS Bontang\...`), **apit dengan tanda kutip**.
+
+---
+
+## 3. Metode 1 — Peta parsial / zoom-in (`register_partial.py`)
+
+### Apa yang dilakukan program
+1. Mencari **bingkai peta** (area gambar di dalam garis tepi) dan mengambil **garis merah batas wilayah**, termasuk garis putus-putus (batas SLS).
+2. Mencari kecocokan garis merah itu dengan batas di GeoJSON: skala (m/piksel) dan posisi dicari bebas, dari kasar (grid 5 m) ke halus (1,5 m).
+3. Skala dipilih berdasarkan **keunikan lokasi**, bukan hanya skor terkecil, supaya garis pendek atau lurus tidak "cocok" di mana-mana.
+4. **Bertahap:**
+   - **Tahap 1:** cocokkan ke poligon SLS sasaran saja. Jika hasilnya PASS, selesai.
+   - **Tahap 2** (jika belum PASS): ulangi dengan **batas semua RT di kelurahan yang sama** ikut dihitung. Ini perlu karena garis merah di lembar sering memuat batas RT tetangga, bukan hanya batas RT sasaran. Hasil yang lebih baik dipakai.
+5. Menulis worldfile, `.prj`, salinan citra, gambar preview, dan ringkasan CSV. **File asli tidak diubah.**
+
+### Aturan nama file
+Nama file harus diawali **ID SLS 16 digit** diikuti `_`:
+
+```
+6474010002000100_1.jpg     ← ID 6474010002000100, lembar ke-1
+```
+
+### Contoh perintah
+
+```powershell
+# 1) Satu lembar
+python register_partial.py --input "D:\peta\6474010002000100_1.jpg" --output output\
+
+# 2) Beberapa lembar tertentu
+python register_partial.py --input "D:\peta\6474010002000100_1.jpg" "D:\peta\6474010002000100_2.jpg" --output output\
+
+# 3) Satu folder penuh (otomatis paralel), lewati yang sudah selesai
+python register_partial.py --input "D:\peta\010002 - Satimpo" --output output\ --skip-existing
+
+# 4) Satu folder, tapi hanya lembar yang namanya memuat teks tertentu
+python register_partial.py --input "D:\peta\010002 - Satimpo" --only 6474010002000100_1 --output output\
+
+# 5) Hasil salah tempat? Beri perkiraan lokasi tengah lembar (lintang,bujur dari QGIS)
+python register_partial.py --input "D:\peta\6474010001000200_2.jpg" --center 0.0975,117.4235 --radius 600 --output output\
+```
+
+### Semua opsi
+
+| Opsi | Singkat | Fungsi | Bawaan |
 | :--- | :--- | :--- | :--- |
-| `--input` | `-i` | Satu/banyak file citra dan/atau folder (rekursif) | wajib |
-| `--output` | `-o` | Direktori hasil | `output` |
-| `--geojson` | | File batas SLS (GeoJSON, properti `idsubsls`) | `assets/batas-peta/Final_SLS_202516474.geojson` |
-| `--only` | | Hanya proses file yang namanya memuat salah satu teks | semua |
+| `--input` | `-i` | Satu/banyak file citra dan/atau folder (dicari sampai subfolder) | wajib |
+| `--output` | `-o` | Folder hasil | `output` |
+| `--geojson` | | File batas SLS (properti `idsubsls`) | `assets/batas-peta/Final_SLS_202516474.geojson` |
+| `--only` | | Hanya proses file yang namanya memuat salah satu teks ini | semua |
+| `--center` | | Perkiraan titik **tengah** lembar, format `lintang,bujur` | tidak dipakai |
+| `--radius` | | Radius pencarian (meter) di sekitar `--center` | `1500` |
 | `--workers` | `-w` | Jumlah proses paralel (0 = otomatis, maks. 6; 1 = berurutan) | `0` |
 | `--steps` | | Langkah pencarian skala kasar (90 = lebih teliti, lebih lambat) | `60` |
-| `--gsd-min` / `--gsd-max` | | Rentang skala pencarian (m/piksel) | `0.06` / `0.9` |
-| `--skip-existing` | | Lewati lembar yang worldfile-nya sudah ada di output | `False` |
+| `--gsd-min` / `--gsd-max` | | Rentang skala yang dicari (m/piksel) | `0.06` / `0.9` |
+| `--skip-existing` | | Lewati lembar yang worldfile-nya sudah ada di output | mati |
 
-### Keluaran (per lembar)
-- `<nama>.jgw|.pgw|.tfw` — worldfile (tidak ditulis bila status FAIL)
-- `<nama>.prj` — sistem koordinat WGS84
-- `<nama>.<jpg|png|tif>` — salinan citra (tambahkan **file citra ini** ke QGIS, bukan worldfile)
-- `preview_<nama>.png` — scan + garis hijau batas SLS hasil penyelarasan (hanya untuk dilihat, bukan untuk QGIS)
-- `hasil_register.csv` — ringkasan: file, status, catatan, skala (m/px), skor (m), keunikan
+Format citra yang dibaca: `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`.
 
-### Status
-| Status | Arti | Tindakan |
-| :--- | :--- | :--- |
-| **PASS** | Skor ≤ 4 m dan keunikan ≥ 4 | Sangat mungkin benar; cek preview sekilas |
-| **REVIEW** | Skor ≤ 10 m dan keunikan ≥ 2,5 (atau skala menempel di batas pencarian) | Cek preview dan bandingkan dengan citra satelit di QGIS |
-| **FAIL** | Di luar ambang, garis merah tidak terdeteksi, atau ID tidak ada di GeoJSON | Georeferensi manual di QGIS |
+### Hasil uji (dibanding georeferensi manual QGIS)
 
-### Hasil uji (pembanding: georeferensi manual QGIS)
-| Lembar | Status | Skala (m/px) hasil / manual | Selisih pusat |
+| Lembar | Skala hasil / manual (m/px) | Selisih pusat | Status |
 | :--- | :--- | :--- | :--- |
-| `_1` | PASS | 0,411 / 0,401 | 12 m |
-| `_2` | REVIEW | 0,403 / 0,416 | 5 m |
-| `_3` | PASS | 0,102 / 0,102 | 0,6 m |
-| `_4` | PASS | 0,104 / 0,104 | 3 m |
+| Bontang Lestari `_1` | 0,409 / 0,401 | 12 m | PASS |
+| Bontang Lestari `_2` | 0,404 / 0,416 | 4 m | REVIEW |
+| Bontang Lestari `_3` | 0,102 / 0,102 | 1 m | PASS |
+| Bontang Lestari `_4` | 0,102 / 0,104 | 0,7 m | PASS |
+| Satimpo RT 001 `_1` (1:2426) | 0,209 / 0,210 | 1,5 m | PASS |
+| Satimpo RT 001 `_2` (1:1418) | 0,123 / 0,126 | 5 m | PASS |
 
-Georeferensi manual sendiri hanya akurat ±1–4% pada skala, sehingga selisih pada `_1`/`_2` belum tentu galat program.
-
-### Batasan
-- Asumsi **North-Up** (tanpa rotasi/skew) dan piksel persegi.
-- Wajib ada garis merah batas wilayah di dalam bingkai; tanpa itu → FAIL.
-- Lembar yang garisnya pendek/lurus ambigu → REVIEW/FAIL.
-- Waktu proses ± 40–55 detik per lembar per proses (lebih cepat dengan paralel).
-- Konstanta meter/derajat memakai nilai khatulistiwa (cukup untuk lintang ≈ 0,1°).
-
-## 🌟 Fitur Mode B (`main.py`)
-
-1. **Closed-Loop Multi-Candidate Optimizer**: mengevaluasi rotasi ortogonal (0°, 90°, 180°, 270°), skala standar kartografis dan translasi spasial dengan *Hierarchical 2D Distance Transform Convolution*.
-2. **Refinement Google Hybrid**: mengunduh mozaik tile satelit (zoom 18) untuk penyesuaian sub-piksel. Bila ada tile yang gagal diunduh, program mencetak peringatan dan mozaik tidak di-cache.
-3. **Quality Gate**: Chamfer Error (≤ 2,5 px atau ≤ 1,0 m) dan Containment Ratio (≥ 85%). Hasil berstatus FAIL tidak ditulis sebagai worldfile.
-4. **Format standar GIS**: worldfile 6-baris WGS84; membersihkan file auxiliary usang (`.prj`, `.qpj`, `.aux.xml`) kecuali dengan `--no-clean-aux`.
-
-> ⚠️ Mode B mengasumsikan poligon SLS tampil utuh dalam bingkai. Pada lembar parsial/zoom-in, skor dan skalanya tidak dapat diandalkan; gunakan Mode A.
->
-> ℹ️ Catatan Google Hybrid: pengunduhan tile mengikuti ketentuan layanan Google. Pastikan penggunaannya sesuai kebijakan instansi.
+Georeferensi manual sendiri hanya akurat sekitar 1–4% pada skala, jadi selisih beberapa meter belum tentu galat program.
 
 ---
 
-## 📂 Struktur Direktori
+## 4. Metode 2 — Peta utuh (`main.py`)
 
-```
-wilkerstat/
-├── main.py                      # Entry point Mode B
-├── register_partial.py          # Entry point Mode A (lembar parsial)  [baru]
-├── config.py                    # Konfigurasi default & ambang Quality Gate
-├── .env.example                 # Template path referensi SLS
-├── core/
-│   ├── __init__.py
-│   ├── runner.py                # Orkestrator CLI Mode B & Rich Dashboard
-│   ├── partial_register.py      # Algoritma Mode A                      [baru]
-│   ├── viewport.py              # Deteksi neatline bingkai & rotasi citra
-│   ├── boundary.py              # Ekstraksi kontur batas & Chamfer error
-│   ├── hybrid_refiner.py        # Unduh Google Hybrid tile & korelasi struktural
-│   ├── optimizer.py             # Closed-Loop Multi-Candidate Optimizer
-│   ├── worldfile.py             # Penulisan worldfile (.jgw/.pgw/.tfw)
-│   ├── visualizer.py            # Preview verifikasi Mode B
-│   ├── loader.py                # Pemuat batas SLS (GeoPackage/GeoJSON/SHP)
-│   └── template_north_arrow.png
-├── assets/
-│   ├── batas-peta/              # Batas referensi SLS (.geojson)
-│   └── peta/                    # Peta scan per kelurahan (contoh: "010001 - Bontang Lestari")
-├── docs/
-│   ├── TEORI.md
-│   └── images/
-└── output/
-```
+Pipeline asli proyek ini. Cocok bila satu lembar memuat seluruh poligon SLS dengan skala cetak yang benar.
 
----
+### Apa yang dilakukan program
+1. Mendeteksi arah utara (templat panah) dan **memutar peta** agar menghadap utara.
+2. Mendeteksi bingkai peta (*neatline*).
+3. Mencari kombinasi rotasi, skala, dan geseran terbaik antara garis batas pada scan dan poligon SLS (*Closed-Loop Multi-Candidate Optimizer*, distance transform).
+4. Menyempurnakan posisi dengan **citra satelit Google Hybrid** (zoom 18).
+5. Menilai kualitas (Quality Gate: Chamfer Error dan Containment Ratio) lalu menulis worldfile.
 
-## 🚀 Panduan Penggunaan Mode B (`main.py`)
+### Contoh perintah
 
 ```powershell
 # Satu file
-python main.py --input "path/to/peta_scan.jpg" --output output/
+python main.py --input "D:\peta\peta_scan.jpg" --output output\
 
-# Seluruh folder, simpan worldfile di samping citra asal
-python main.py --input assets/ --output output/ --update-assets
+# Seluruh folder, simpan juga worldfile di samping citra asal
+python main.py --input assets\ --output output\ --update-assets
 
 # GeoJSON kustom
-python main.py --input assets/ --geojson "D:/data/batas_sls_2025.geojson"
+python main.py --input assets\ --geojson "D:\data\batas_sls_2025.geojson"
 
-# Skala cetak diketahui dan benar (mengunci pencarian skala)
+# Skala cetak diketahui dan benar → kunci pencarian skala
 python main.py --input "peta.jpg" --scale 13962 --dpi 300
 ```
 
+> Nama file harus **di dalam `--input`**. Contoh keliru: `python main.py --input a.jpg --output output\ b.jpg` (nama kedua file tidak boleh ditaruh di belakang).
+
+### Opsi `main.py`
+
+| Opsi | Singkat | Fungsi | Bawaan |
+| :--- | :--- | :--- | :--- |
+| `--input` | `-i` | File citra tunggal atau folder | `assets/` |
+| `--output` | `-o` | Folder hasil | `output/` |
+| `--boundary` | `-b`, `--geojson`, `-g` | File batas SLS (`.geojson`, `.gpkg`, `.shp`) | dari `.env` / bawaan |
+| `--layer` | `-l` | Nama layer jika GeoPackage berlayer banyak | tidak ada |
+| `--update-assets` | | Salin citra tegak dan worldfile ke folder asal | mati |
+| `--skip-existing` | | Lewati peta yang sudah punya worldfile | mati |
+| `--scale` | | Skala cetak (N dari 1:N); mengunci pencarian skala | tidak dipakai |
+| `--scales-csv` | | CSV 2 kolom: nama file/ID SLS, skala cetak | tidak dipakai |
+| `--scale-tol` | | Toleransi pencarian di sekitar skala cetak | `0.05` |
+| `--dpi` | | DPI scan (A3 300 DPI = 4960×3507 px) | `300` |
+| `--zoom` | `-z` | Zoom citra satelit Google Hybrid | `18` |
+| `--no-clean-aux` | | Jangan hapus file pendamping lama (`.prj`, `.qpj`, `.aux.xml`) | dibersihkan |
+
+Alternatif: `python -m core.runner --help`.
+
+### Catatan Metode 2
+- Hasil berstatus FAIL **tidak** ditulis sebagai worldfile (hanya preview untuk diagnosis).
+- Jika ada tile satelit yang gagal diunduh, program mencetak peringatan dan mozaik tidak disimpan di cache. Jalankan ulang nanti.
+- Unduhan tile mengikuti ketentuan layanan Google; pastikan penggunaannya sesuai kebijakan instansi.
+- **Tidak cocok untuk lembar parsial** (lihat bagian 1).
+
 ---
 
-## 📸 Contoh Hasil & Antarmuka
+## 5. Membaca hasil dan status
 
-### 1. Citra Verifikasi Visual Mandiri (`preview_*.png`, Mode B)
-Setiap peta scan yang diproses akan menghasilkan citra preview diagnostik komprehensif beresolusi tinggi:
-- **Base Map**: Peta scan yang telah ditegakkan (*North-Up*).
-- **Google Hybrid Basemap**: Penyelarasan citra satelit resolusi tinggi (Zoom 18) dengan transparansi 35%.
-- **Target Boundary**: Garis kontur poligon GeoJSON target (hijau tebal).
-- **Neighboring Boundary**: Poligon SLS tetangga (cyan).
-- **Inset Zoom 2.5x**: Jendela pembesaran detail tepi batas untuk memvalidasi ketepatan piksel secara langsung.
-- **Diagnostic Badge**: Status kepatuhan Quality Gate (*PASS / REVIEW / FAIL*), nilai Chamfer Error, estimasi deviasi fisik dalam meter, dan skor CAS (*Composite Alignment Score*).
+### File keluaran per lembar (di folder `output\`)
 
-<p align="center">
-  <img src="docs/images/sample_verification_preview.jpg" alt="Sample Verification Preview" width="850">
-</p>
+| File | Isi | Dipakai untuk |
+| :--- | :--- | :--- |
+| `<nama>.jgw` / `.pgw` / `.tfw` | Worldfile 6 baris (WGS84) | Otomatis dibaca QGIS bersama citra |
+| `<nama>.prj` | Sistem koordinat WGS84 | Pendamping (Metode 1) |
+| `<nama>.jpg` / `.png` / `.tif` | Salinan citra | **Ini yang dimasukkan ke QGIS** |
+| `preview_<nama>.png` | Scan + garis hijau batas SLS hasil penyelarasan | Hanya untuk memeriksa. **Bukan** untuk QGIS |
+| `hasil_register.csv` (Metode 1) | Ringkasan semua lembar: status, catatan, skala, skor, keunikan | Dibuka di Excel |
+
+Hasil FAIL tidak menghasilkan worldfile.
+
+### Arti status
+
+| Status | Arti | Tindakan |
+| :--- | :--- | :--- |
+| **PASS** | Kecocokan rapat dan lokasinya unik | Sangat mungkin benar. Tetap lihat preview sekilas |
+| **REVIEW** | Mungkin benar, tapi kurang yakin (garis pendek/lurus, kecocokan kurang rapat) | Periksa preview dan bandingkan dengan citra satelit di QGIS |
+| **FAIL** | Tidak cocok / ambigu / garis merah tidak terdeteksi / ID tidak ada di GeoJSON | Georeferensi manual di QGIS, atau ulangi dengan `--center` |
+
+Ambang Metode 1: PASS bila skor ≤ 4 m dan keunikan ≥ 4. REVIEW bila skor ≤ 10 m dan keunikan ≥ 2,5.
+
+### Cara membaca preview
+Garis **hijau** adalah batas SLS dari GeoJSON yang digambar di atas scan. Kalau garis hijau menimpa garis merah pada scan, penempatannya benar. Kalau menjauh atau bentuknya berbeda, hasilnya salah.
 
 ---
 
-### 2. Live Dynamic CLI Terminal Dashboard (Mode B)
-Proses eksekusi batch menampilkan dashboard terminal interaktif bertenaga `rich` yang memperbarui progres per peta dan tabel rekapitulasi secara *real-time*:
+## 6. Memakai hasil di QGIS
+
+1. *Layer → Add Layer → Add Raster Layer*, pilih **file citra** (`.jpg`/`.png`) dari folder `output\`. Worldfile dibaca otomatis.
+2. **Jangan** membuka `.jgw` / `.pgw` sebagai raster (muncul "Unsupported Data Source") dan jangan memasukkan `preview_*.png` (tidak punya koordinat).
+3. Atur CRS proyek ke **EPSG:4326**, lalu kurangi opasitas layer untuk membandingkan dengan citra satelit.
+4. Keterangan "96 dpi" pada properti file scan bisa diabaikan. Skala tidak ditentukan dari DPI.
+
+**Untuk lembar FAIL**, georeferensi manual: *Layer → Georeferencer*, minimal 4 titik kontrol, transformasi Polynomial 1, CRS EPSG:4326.
+
+---
+
+## 7. Masalah umum
+
+| Gejala | Penyebab / solusi |
+| :--- | :--- |
+| `Tidak ada file citra ditemukan` | Path salah atau tidak ada file `.jpg/.png/.tif` di sana. Cek dengan `dir "path"`. Apit path dengan kutip |
+| `ID tidak ada di GeoJSON` | Bagian nama file sebelum `_` tidak ada pada `idsubsls` di GeoJSON |
+| FAIL: garis merah tidak terdeteksi | Lembar tidak punya garis batas merah di dalam bingkai. Kerjakan manual |
+| PASS tapi posisinya salah (biasanya lembar dengan satu garis lengkung/lurus) | Lembar kurang informasi sehingga ambigu. Ulangi dengan `--center lintang,bujur --radius 600` |
+| Proses terasa lama | Normal: ± 40–140 detik per lembar. Gunakan folder penuh (paralel), `--workers 4`, dan `--skip-existing` |
+| `venv\Scripts\Activate.ps1` diblokir | Jalankan `Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned` terlebih dulu |
+| Jalur dengan spasi gagal di `cd` | Gunakan `Set-Location -LiteralPath "D:\BPS Bontang\..."` atau apit dengan kutip |
+
+---
+
+## 8. Batasan
+
+- **Asumsi menghadap utara** (Metode 1): peta yang terputar atau miring tidak ditangani.
+- Metode 1 membutuhkan **garis batas merah** di dalam bingkai. Lembar tanpa garis itu (misalnya hanya hutan) ditolak.
+- Lembar yang garisnya **pendek atau lurus** bisa ambigu. Status PASS pada kasus ini belum menjamin benar, jadi **selalu lihat preview**.
+- Metode 2 hanya cocok untuk peta utuh dengan skala cetak yang benar, dan butuh internet.
+- Konstanta meter/derajat memakai nilai khatulistiwa (cukup akurat pada lintang ≈ 0,1° seperti Bontang).
+- Akurasi hasil manual QGIS yang dipakai sebagai pembanding hanya ± 1–4% pada skala.
+
+---
+
+## 9. Struktur proyek
+
+```
+auto-georeferencer/
+├── main.py                      # Metode 2: peta utuh
+├── register_partial.py          # Metode 1: peta parsial / zoom-in
+├── config.py                    # Konfigurasi bawaan & ambang Quality Gate (Metode 2)
+├── core/
+│   ├── partial_register.py      # Algoritma Metode 1
+│   ├── runner.py                # Alur dan dashboard CLI Metode 2
+│   ├── viewport.py              # Deteksi bingkai peta & rotasi
+│   ├── boundary.py              # Ekstraksi garis batas & Chamfer error
+│   ├── optimizer.py             # Optimasi rotasi/skala/posisi (Metode 2)
+│   ├── hybrid_refiner.py        # Unduh tile Google Hybrid & penyempurnaan posisi
+│   ├── worldfile.py             # Penulisan worldfile
+│   ├── visualizer.py            # Preview Metode 2
+│   ├── loader.py                # Pemuat batas SLS (GeoPackage/GeoJSON/SHP)
+│   └── template_north_arrow.png # Templat deteksi arah utara
+├── assets/
+│   ├── batas-peta/              # Batas SLS referensi (.geojson)
+│   └── peta/                    # Peta scan per kelurahan
+├── docs/
+│   ├── TEORI.md                 # Landasan matematika & metodologi (Metode 2)
+│   └── images/
+└── output/                      # Hasil
+```
+
+---
+
+## Lampiran — Contoh keluaran Metode 2
+
+Metode 2 menampilkan dashboard terminal (`rich`) dan membuat preview diagnostik (peta tegak, satelit Hybrid 35%, garis hijau target, garis cyan tetangga, inset zoom 2,5×, dan lencana PASS/REVIEW/FAIL beserta Chamfer Error dan skor CAS):
 
 ```text
-  Memproses Dataset Peta... ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100% 0:00:10
-┌───────────────────────────── Status Peta Aktif ─────────────────────────────┐
-│ Peta Aktif: [1/1] 6474020001000100_1_georeferenced.png (RT 01)              │
-│ Tahapan   : [1. Arah Utara ✓] [2. Satelit Hybrid ✓] [3. Garis Batas SLS ✓] [4. Simpan Worldfile ✓]
-│ Detail    : ▶ Seluruh pemrosesan peta selesai 100%!                         │
-└─────────────────────────────────────────────────────────────────────────────┘
-
-                 Rekapitulasi Optimasi Georeferensi Wilkerstat                 
+                 Rekapitulasi Optimasi Georeferensi Wilkerstat
 ┌──────┬────────────────────────┬──────────┬─────────┬───────────┬──────────────┬───────────────┬───────────┬────────┐
 │  No  │ File Peta              │ Nama SLS │ Rotasi  │ Skala 1:N │ Chamfer (px) │ Err Fisik (m) │  Skor CAS │ Status │
 ├──────┼────────────────────────┼──────────┼─────────┼───────────┼──────────────┼───────────────┼───────────┼────────┤
@@ -185,37 +307,15 @@ Proses eksekusi batch menampilkan dashboard terminal interaktif bertenaga `rich`
 └──────┴────────────────────────┴──────────┴─────────┴───────────┴──────────────┴───────────────┴───────────┴────────┘
 ```
 
----
-
-### 3. File Keluaran Standar GIS (`.jgw` / `.pgw`)
-Menghasilkan worldfile standar ESRI/QGIS 6-baris dengan koordinat geografis WGS84 (EPSG:4326) berpresisi 14 digit desimal:
+Format worldfile (6 baris: A, D, B, E, C, F; C dan F = pusat piksel kiri-atas):
 
 ```text
-0.00000412351234
-0.00000000000000
-0.00000000000000
--0.00000412351234
-117.48912345678901
-0.13456789012345
+0.00000412351234     ← A: lebar piksel (derajat)
+0.00000000000000     ← D
+0.00000000000000     ← B
+-0.00000412351234    ← E: tinggi piksel (negatif)
+117.48912345678901   ← C: bujur piksel kiri-atas
+0.13456789012345     ← F: lintang piksel kiri-atas
 ```
----
 
-
-### Opsi `main.py`
-
-| Opsi | Alias | Deskripsi | Default |
-| :--- | :--- | :--- | :--- |
-| `--input` | `-i` | File citra tunggal atau direktori | `assets/` |
-| `--output` | `-o` | Direktori hasil | `output/` |
-| `--boundary` | `-b`, `--geojson`, `-g` | File batas SLS (`.geojson`, `.gpkg`, `.shp`) | `.env` / default |
-| `--layer` | `-l` | Nama layer GeoPackage multi-layer | `None` |
-| `--update-assets` | | Salin citra tegak & worldfile ke folder asal | `False` |
-| `--skip-existing` | | Lewati peta yang sudah punya worldfile | `False` |
-| `--scale` | | Skala cetak (N dari 1:N); mengunci pencarian skala | `None` |
-| `--scales-csv` | | CSV 2 kolom: nama file/ID SLS, skala cetak | `None` |
-| `--scale-tol` | | Toleransi pencarian di sekitar skala cetak | `0.05` |
-| `--dpi` | | DPI scan peta (A3 300 DPI = 4960×3507 px) | `300` |
-| `--zoom` | `-z` | Zoom Google Hybrid | `18` |
-| `--no-clean-aux` | | Jangan hapus file auxiliary | bersihkan |
-
-Alternatif: `python -m core.runner --help`.
+Teori lengkap (transformasi affine, distance transform, rumus Slippy Map, segmentasi warna) ada di [docs/TEORI.md](docs/TEORI.md).
